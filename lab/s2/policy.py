@@ -50,15 +50,54 @@ def policy_cpu(obs: Obs, mem: dict) -> int:
 
 
 def policy_queue(obs: Obs, mem: dict) -> int:
-    """TODO (section 2, stage 6): scale on the work that is waiting, not on CPU.
+    """Scale on queue backlog, arrival rate trend, and cold-start lead time."""
+    cap = max(1e-6, obs.capacity)
+    current = obs.ready + obs.starting
+    prev_t = mem.get("prev_t")
+    prev_w = mem.get("prev_w", 0)
+    prev_run = mem.get("prev_run", obs.running)
 
-    Things a good answer thinks about (no formula given on purpose):
-      * how much work one worker clears per decision interval
-      * workers that are still starting will help soon, but not now
-      * a burst that lasts less than one cold start
-      * scaling down too eagerly, then paying the cold start again
-    """
-    raise NotImplementedError("TODO: section 2, stage 6")
+    if prev_t is None:
+        inst_rate = float(obs.running + obs.waiting)
+        rate_ema = inst_rate
+        slope = 0.0
+    else:
+        dt = max(1.0, obs.t - prev_t)
+        saturated = (obs.waiting > 0 and prev_w > 0)
+        avg_served = obs.ready * cap if saturated else max(float(obs.running), 0.5 * (obs.running + prev_run))
+        inst_rate = max(0.0, avg_served + (obs.waiting - prev_w) / dt)
+        if obs.waiting == 0:
+            inst_rate = max(inst_rate, float(obs.running))
+        prev_ema = mem.get("rate_ema", inst_rate)
+        alpha = 0.7 if inst_rate >= prev_ema else 0.35
+        rate_ema = alpha * inst_rate + (1.0 - alpha) * prev_ema
+        slope = max(0.0, (rate_ema - prev_ema) / dt)
+
+    mem["prev_t"] = obs.t
+    mem["prev_w"] = obs.waiting
+    mem["prev_run"] = obs.running
+    mem["rate_ema"] = rate_ema
+
+    # Project arrivals over half a cold-start horizon (capped) plus queue drain pressure.
+    lead_s = min(obs.cold_s * 0.5, 15.0)
+    lam_proj = rate_ema + slope * lead_s
+    drain_horizon = max(float(DECIDE_EVERY), min(10.0, obs.cold_s * 0.5))
+    drain_rate = obs.waiting / drain_horizon
+    headroom = 1.0 if (obs.waiting > 0 or rate_ema > obs.ready * cap * 0.85) else 0.0
+    raw_desired = max(MIN_WORKERS, min(MAX_WORKERS, math.ceil((lam_proj + drain_rate) / cap + 0.1 * headroom)))
+
+    # Prevent premature scale-down while queue is non-empty or within cooldown window.
+    window = max(15.0, min(35.0, obs.cold_s))
+    recs = mem.setdefault("recs", [])
+    recs.append((obs.t, raw_desired))
+    mem["recs"] = recs = [(t, d) for t, d in recs if obs.t - t <= window]
+
+    desired = raw_desired
+    if desired < current:
+        desired = max(desired, max(d for _, d in recs))
+        if obs.waiting > 0:
+            desired = max(desired, current)
+    return max(MIN_WORKERS, min(MAX_WORKERS, desired))
 
 
 POLICIES = {"cpu": policy_cpu, "queue": policy_queue}
