@@ -3,8 +3,6 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 import torchvision
-import torchvision.transforms as T
-from PIL import Image
 from lab.common import DATA
 
 IMAGE_SIZE = 64
@@ -12,19 +10,30 @@ BATCH_SIZE = 128
 INFER_BATCH = 256
 NUM_WORKERS = 2
 MEAN, STD = (0.491, 0.482, 0.447), (0.247, 0.243, 0.262)
+_NORM_CACHE: dict = {}
+
+def _prep_gpu(x: torch.Tensor) -> torch.Tensor:
+    xf = x.to(dtype=torch.float32).mul_(1.0 / 255.0)
+    xf = F.interpolate(xf, size=(IMAGE_SIZE, IMAGE_SIZE), mode="bilinear", align_corners=False)
+    key = (xf.device, xf.dtype)
+    if key not in _NORM_CACHE:
+        m = torch.tensor(MEAN, device=xf.device, dtype=xf.dtype).view(1, 3, 1, 1)
+        s = torch.tensor(STD, device=xf.device, dtype=xf.dtype).view(1, 3, 1, 1)
+        _NORM_CACHE[key] = (m, s)
+    m, s = _NORM_CACHE[key]
+    return xf.sub_(m).div_(s)
 
 class ParcelImages(torch.utils.data.Dataset):
     def __init__(self, split: str):
         d = np.load(DATA / "cifar10k.npz")
-        self.x, self.y = d[f"x_{split}"], d[f"y_{split}"]
-        self.tf = T.Compose([T.ToTensor(), T.Normalize(MEAN, STD)])
+        self.x = torch.from_numpy(np.ascontiguousarray(d[f"x_{split}"].transpose(0, 3, 1, 2)))
+        self.y = torch.from_numpy(d[f"y_{split}"].astype(np.int64))
 
     def __len__(self):
         return len(self.y)
 
     def __getitem__(self, i):
-        img = Image.fromarray(self.x[i]).resize((IMAGE_SIZE, IMAGE_SIZE), Image.BILINEAR)
-        return self.tf(img), int(self.y[i])
+        return self.x[i], self.y[i]
 
 def build_model() -> torch.nn.Module:
     return torchvision.models.resnet18(num_classes=10)
@@ -44,7 +53,7 @@ def train_one_epoch(model, opt, loader, device) -> list[float]:
     model.train()
     loss_buf = []
     for x, y in loader:
-        x = x.to(device, non_blocking=True)
+        x = _prep_gpu(x.to(device, non_blocking=True))
         y = y.to(device, non_blocking=True)
         loss = F.cross_entropy(model(x), y)
         opt.zero_grad(set_to_none=True)
@@ -58,4 +67,4 @@ def prepare_for_inference(model, device):
 
 @torch.inference_mode()
 def infer_step(model, x):
-    return model(x)
+    return model(_prep_gpu(x))
