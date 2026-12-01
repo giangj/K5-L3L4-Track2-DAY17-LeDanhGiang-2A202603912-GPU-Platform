@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  labels:
+    app: logix-parcel-classifier
+    tier: api-gateway
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: logix-parcel-classifier
+      tier: api-gateway
+  template:
+    metadata:
+      labels:
+        app: logix-parcel-classifier
+        tier: api-gateway
+    spec:
+      containers:
+        - name: gateway
+          image: ghcr.io/logix-vn/parcel-api-gateway:v1.0.0
+          ports:
+            - containerPort: 8080
+          env:
+            - name: MAX_IMAGE_BYTES
+              value: "262144"
+            - name: QUEUE_BROKER_URL
+              value: "redis://parcel-queue:6379/0"
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+spec:
+  selector:
+    app: logix-parcel-classifier
+    tier: api-gateway
+  ports:
+    - port: 80
+      targetPort: 8080

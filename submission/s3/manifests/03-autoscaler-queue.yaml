@@ -1,0 +1,28 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: gpu-inference-queue-scaler
+spec:
+  scaleTargetRef:
+    name: gpu-inference
+  pollingInterval: 5
+  cooldownPeriod: 30
+  minReplicaCount: 2
+  maxReplicaCount: 6
+  triggers:
+    - type: redis
+      metadata:
+        address: parcel-queue:6379
+        listName: parcel_infer_queue
+        listLength: "160"
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gpu-inference-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: logix-parcel-classifier
+      tier: gpu-inference

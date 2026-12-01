@@ -1,0 +1,64 @@
+# Section 3 · machine-readable design specification for 100x scale
+app:
+  name: "LogiX-VN Parcel Image Classifier (100x Scale)"
+  one_line: "Real-time ResNet-18 parcel image classification across 100 sorting hubs (scaled 100x from 1 station)."
+
+load:
+  peak_rps: 10000
+  peak_to_avg: 5
+  slo_p95_ms: 200
+  assumption_why: "100 sorting hubs x 100 parcels/s peak during flash-sale waves (avg 2,000 req/s -> 5x peak-to-avg); conveyor sorting gate requires p95 <= 200 ms."
+
+tiers:
+  - name: "api_gateway"
+    kind: "Deployment"
+    bound: "io"
+    load_share: 1.0
+    per_replica_rps: 1000
+    target_util: 0.7
+    replicas_peak: 15
+    replicas_min: 3
+    latency_s: 0.02
+    in_flight: 200.0
+    cold_start_s: 5.0
+    scale_signal: "concurrency"
+    gpu: {type: none, per_replica: 0, sharing: none}
+
+  - name: "gpu_inference"
+    kind: "Deployment"
+    bound: "gpu"
+    load_share: 1.0
+    per_replica_rps: 3200
+    target_util: 0.7
+    replicas_peak: 5
+    replicas_min: 2
+    latency_s: 0.04
+    in_flight: 400.0
+    cold_start_s: 15.0
+    scale_signal: "queue_depth"
+    gpu: {type: "Tesla T4", per_replica: 1, sharing: dedicated}
+
+evidence:
+  from_s1:
+    X_gpu_img_s: 12844.585714902576
+    T_cold_s: 0.549124109000104
+  from_s2:
+    queue_policy_p95_wait_s: 2
+    cpu_policy_p95_wait_s: 121
+
+cost:
+  gpu_hour_usd: 0.53
+  gpu_hours_per_day_min: 48
+  gpu_hours_per_day_peak: 120
+  usd_per_1k_requests: 0.0002
+
+failure_modes:
+  - what: "Flash-sale burst (3x ramp in <15s) arrives faster than GPU pod cold start (container pull + model warmup ~15s), building queue wait above 200 ms SLO."
+    detect: "Queue depth > 350 parcels or predicted queue_wait_p95 > 120 ms for 2 consecutive 5s intervals in Prometheus/KEDA."
+    respond: "Keep minReplicas=2 warm headroom (lambda * T_cold), trigger queue-depth pre-scaling, and cap micro-batch wait timeout at 10 ms to shed excess frames to fast-fallback route."
+  - what: "Corrupted or oversized camera frame from a hub scanner causes decode failure or CUDA OOM in gpu_inference worker."
+    detect: "Incrementing parcel_decode_errors_total or gpu_worker_oom_restarts_total + HTTP 4xx/5xx rate > 0.5%."
+    respond: "Validate JPEG/PNG dimensions & byte size at api_gateway before enqueueing, isolate bad frames to DLQ, and restart unhealthy GPU pod via readinessProbe failure."
+  - what: "Sorting station lighting or camera lens drift lowers ResNet-18 softmax confidence and causes parcel misrouting."
+    detect: "Rolling 5-minute fraction of predictions with max_softmax_prob < 0.65 exceeds 5% on hub telemetry."
+    respond: "Route low-confidence parcels to manual review spur, alert hub operations, and trigger calibration check + shadow model rollback."

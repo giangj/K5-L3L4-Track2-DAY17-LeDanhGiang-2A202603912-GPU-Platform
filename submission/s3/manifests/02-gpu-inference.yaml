@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-inference
+  labels:
+    app: logix-parcel-classifier
+    tier: gpu-inference
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: logix-parcel-classifier
+      tier: gpu-inference
+  template:
+    metadata:
+      labels:
+        app: logix-parcel-classifier
+        tier: gpu-inference
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: resnet18-fp16
+          image: ghcr.io/logix-vn/parcel-resnet18-fp16:v1.0.0
+          ports:
+            - containerPort: 9000
+          env:
+            - name: MICRO_BATCH_MAX
+              value: "64"
+            - name: MICRO_BATCH_TIMEOUT_MS
+              value: "10"
+            - name: PRECISION
+              value: "fp16_channels_last"
+          resources:
+            requests:
+              cpu: "2000m"
+              memory: "4Gi"
+              nvidia.com/gpu: 1
+            limits:
+              cpu: "4000m"
+              memory: "8Gi"
+              nvidia.com/gpu: 1
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: 9000
+            failureThreshold: 12
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 9000
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpu-inference
+spec:
+  selector:
+    app: logix-parcel-classifier
+    tier: gpu-inference
+  ports:
+    - port: 9000
+      targetPort: 9000
