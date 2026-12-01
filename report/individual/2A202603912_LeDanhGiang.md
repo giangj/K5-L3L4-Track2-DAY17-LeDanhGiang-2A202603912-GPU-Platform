@@ -4,13 +4,13 @@
 
 ## 1. Thông tin học viên
 
-- Họ và tên:
-- MSSV:
+- Họ và tên: Lê Danh Giang
+- MSSV: 2A202603912
 - Lớp:
 - Email:
-- Link repo bài nộp:
+- Link repo bài nộp: https://github.com/giangj/K5-L3L4-Track2-DAY17-LeDanhGiang-2A202603912-GPU-Platform
 - Ngày học Day17 theo lịch lớp:
-- Môi trường S1 và laptop S2:
+- Môi trường S1 và laptop S2: S1: Google Colab (T4 GPU, dự kiến) | Laptop S2/S3: Windows, Intel Core i3-7020U (2C/4T), Python 3.11
 - Nguồn S1: số đo GPU của mình hoặc fixture dự phòng; ghi rõ lựa chọn và lý do.
 
 ## 2. Tóm tắt cách làm
