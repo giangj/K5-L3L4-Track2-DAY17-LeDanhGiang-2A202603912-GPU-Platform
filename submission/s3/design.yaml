@@ -40,8 +40,8 @@ tiers:
 
 evidence:
   from_s1:
-    X_gpu_img_s: 12844.585714902576
-    T_cold_s: 0.549124109000104
+    X_gpu_img_s: 11804.229567615272
+    T_cold_s: 0.42534812000030797
   from_s2:
     queue_policy_p95_wait_s: 2
     cpu_policy_p95_wait_s: 121

@@ -12,13 +12,13 @@
 ## 2. Nút thắt nằm ở đâu, và bạn biết bằng cách nào
 - **Bằng chứng từ S1 (Tesla T4, `results/s1.json`):**
   - Baseline FP32 với `BATCH_SIZE = 16`, resize PIL trên CPU chỉ đạt `1,918 img/s` inference (`795 img/s` train), profile cho thấy `7.6 ms/step` (~27%) chờ dữ liệu CPU và `20.9 ms/step` (~73%) tính FP32 + chuyển tensor.
-  - Sau khi chuyển tiền xử lý `uint8` lên GPU + bật FP16 Tensor Cores (`amp_nhwc`), throughput inference đạt **`12,844.59 img/s`** (gấp `6.70×` baseline) ở batch 256 (`p95 = 12.87 ms`, `T_cold_s = 0.549 s`).
+  - Sau khi chuyển tiền xử lý `uint8` lên GPU + bật FP16 Tensor Cores (`amp_nhwc`), throughput inference đạt **`11,804.23 img/s`** (gấp `6.15×` baseline) ở batch 256 (`p95 = 14.83 ms`, `T_cold_s = 0.425 s`).
 - **Bằng chứng từ S2 (`results/s2.json`):**
   - Với tác vụ IO-bound (`w3`), `threads` (`4.24×`) và `async` (`3.86×`) scale gần tuyến tính theo concurrency, còn `policy_cpu` giữ 1 worker khiến `p95 wait = 121 s` (`cost = 19,252.6`), trong khi `policy_queue` giảm xuống **`p95 wait = 2 s`** (`0%` vi phạm SLO, `cost = 380.0`).
   - Đường scaling Python thuần (`w1`) có phần tuần tự `s ≈ 0.518` (tăng quá 4 process trên CPU 2 nhân bị giảm hiệu suất từ `1.70×` xuống `1.44×`) → không để `api_gateway` làm decode/resize ảnh bằng Python thuần khi không cần thiết, mà đẩy `uint8` thẳng sang GPU worker.
 
 ## 3. Sizing
-- **Phân biệt throughput offline S1 vs online S3:** `12,844.59 img/s` ở S1 đo với batch lớn `256` liên tục. Để giữ SLO `p95 <= 200 ms` khi micro-batch nhỏ hơn (tối đa 64 ảnh hoặc timeout `10 ms`), ta chọn mức bảo thủ **`X = 3,200 req/s`** (~25% đỉnh offline T4) với `ρ = 0.7`.
+- **Phân biệt throughput offline S1 vs online S3:** `11,804.23 img/s` ở S1 đo với batch lớn `256` liên tục. Để giữ SLO `p95 <= 200 ms` khi micro-batch nhỏ hơn (tối đa 64 ảnh hoặc timeout `10 ms`), ta chọn mức bảo thủ **`X = 3,200 req/s`** (~27% đỉnh offline T4) với `ρ = 0.7`.
 
 | Tầng | Bound | `λ·share` (req/s) | `X` (req/s) | `ρ` | `replicas_peak = ⌈λ/(X·ρ)⌉` | `W` (s) | `L = λW` | `replicas_min` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -26,7 +26,7 @@
 | `gpu_inference` | GPU | 10,000 | 3,200 | 0.7 | **5** | 0.04 | **400** | 2 |
 
 - **Headroom cold start (`λ · T_cold`):**
-  - Thời gian nạp model + warmup FP16 đo ở S1 là `0.549 s`, cộng thêm thời gian khởi động pod/container trên cụm thực tế `T_cold ≈ 15 s`.
+  - Thời gian nạp model + warmup FP16 đo ở S1 là `0.425 s`, cộng thêm thời gian khởi động pod/container trên cụm thực tế `T_cold ≈ 15 s`.
   - Ở tải trung bình `2,000 req/s`, trong `15 s` khởi động pod mới có `λ · T_cold = 30,000` request đổ vào hàng đợi; duy trì `replicas_min = 2` (năng lực `6,400 req/s`) giúp hấp thụ trọn tải bình thường và các đợt tăng nhẹ mà không chờ cold start.
 
 ## 4. Kiến trúc
